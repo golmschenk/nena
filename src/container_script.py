@@ -1,81 +1,26 @@
-import json
-import os
-import time
 from pathlib import Path
 
-import boto3
-
-s3 = boto3.client("s3")
-sqs = boto3.client("sqs")
-events = boto3.client("events")
-
-INPUT_BUCKET = os.environ["INPUT_BUCKET"]
-OUTPUT_BUCKET = os.environ["OUTPUT_BUCKET"]
-QUEUE_URL = os.environ["QUEUE_URL"]
-OUTPUT_EVENT_SOURCE = os.environ.get("OUTPUT_EVENT_SOURCE", "nena.container")
-OUTPUT_EVENT_DETAIL_TYPE = os.environ.get("OUTPUT_EVENT_DETAIL_TYPE", "container.task.completed")
+from nena_component_tools.task_iterator import create_task_iterator
 
 
 def process_file(file_to_process: str) -> dict:
-    csv_object = s3.get_object(Bucket=INPUT_BUCKET, Key=file_to_process)
-    content = csv_object["Body"].read().decode("utf-8")
+    relative_path = Path(file_to_process)
+    if relative_path.is_absolute() or '..' in relative_path.parts:
+        raise ValueError('input_file must be a path relative to input_data')
 
-    sum_ = sum(map(int, content.split(",")))
-
-    output_object_key = f"{Path(file_to_process).stem}.txt"
-    body = f"{sum_}"
-    s3.put_object(
-        Bucket=OUTPUT_BUCKET,
-        Key=output_object_key,
-        Body=body.encode("utf-8"),
-        ContentType="text/plain; charset=utf-8",
-    )
-    return {"output_file": output_object_key, "sum": sum_}
-
-
-def emit_completion_event(input_file: str, result: dict) -> None:
-    events.put_events(
-        Entries=[
-            {
-                "Source": OUTPUT_EVENT_SOURCE,
-                "DetailType": OUTPUT_EVENT_DETAIL_TYPE,
-                "Detail": json.dumps(
-                    {
-                        "input_file": input_file,
-                        "result": result,
-                    }
-                ),
-            }
-        ]
-    )
+    content = (Path('input_data') / relative_path).read_text(encoding='utf-8')
+    total = sum(map(int, content.split(',')))
+    output_file = f'{relative_path.stem}.txt'
+    (Path('output_data') / output_file).write_text(str(total), encoding='utf-8')
+    return {'output_file': output_file, 'sum': total}
 
 
 def main() -> None:
-    while True:
-        resp = sqs.receive_message(
-            QueueUrl=QUEUE_URL,
-            MaxNumberOfMessages=1,
-            WaitTimeSeconds=20,
-            VisibilityTimeout=300,
-        )
-
-        messages = resp.get("Messages", [])
-        if not messages:
-            continue
-
-        msg = messages[0]
-        receipt = msg["ReceiptHandle"]
-
-        try:
-            detail = json.loads(msg["Body"])
-            payload = detail.get("detail", detail)
-            file_to_process = payload["input_file"]
-            result = process_file(file_to_process)
-            emit_completion_event(file_to_process, result)
-            sqs.delete_message(QueueUrl=QUEUE_URL, ReceiptHandle=receipt)
-        except Exception:
-            time.sleep(1)
+    for task in create_task_iterator():
+        input_file = task.input_dictionary['input_file']
+        result = process_file(input_file)
+        task.emit_event({'input_file': input_file, 'result': result})
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

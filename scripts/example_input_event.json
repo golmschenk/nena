@@ -1,7 +1,7 @@
 [
   {
-    "Source": "com.olmschenk.nena",
-    "DetailType": "input_event",
-    "Detail": "{ \"input_file\": \"example0.csv\" }"
+    "Source": "photometry",
+    "DetailType": "task.completed",
+    "Detail": "{\"event_id\":\"example-input-1\",\"event_correlation_id\":\"example-run-1\",\"content\":{\"input_file\":\"example0.csv\"}}"
   }
 ]

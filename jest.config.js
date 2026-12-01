@@ -5,5 +5,4 @@ module.exports = {
   transform: {
     '^.+\\.tsx?$': 'ts-jest'
   },
-  setupFilesAfterEnv: ['aws-cdk-infrastructure/testhelpers/jest-autoclean'],
 };

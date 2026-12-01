@@ -12,9 +12,20 @@ new LambdaFunctionStack(app, 'LambdaFunctionStack', {
     env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
 });
 
-new ContainerStack(app, 'ContainerStack', {
-    env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
-});
+const configurations: unknown = app.node.tryGetContext('nenaConfiguration');
+if (configurations !== undefined) {
+    const paths = Array.isArray(configurations) ? configurations : [configurations];
+    if (paths.length === 0 || !paths.every(path => typeof path === 'string' && path.trim())) {
+        throw new Error('nenaConfiguration must be a TOML path or a nonempty array of paths');
+    }
+    const containers = new ContainerStack(app, 'ContainerStack', {
+        env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
+        configurationPath: paths[0],
+    });
+    for (const path of paths.slice(1)) {
+        containers.addComponent(path);
+    }
+}
 
 const variableStarDatasetDataHostingStack = new DataHostingStack(app, 'VariableStarDatasetDataHostingStack', {
     env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
