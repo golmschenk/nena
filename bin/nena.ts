@@ -51,7 +51,7 @@ const msosLiaisonDataHostingStack = new DataHostingStack(app, 'MsosLiaisonDataHo
     tags: {'working-group': '14'}
 });
 
-const gbtdsCommissioningCatalogDataHostingStack = new DataHostingStack(app, 'gbtdsCommissioningCatalogDataHostingStack', {
+const gbtdsCommissioningCatalogDataHostingStack = new DataHostingStack(app, 'GbtdsCommissioningCatalogDataHostingStack', {
     env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
     dataName: 'gbtds-commissioning-catalog',
     tags: {'working-group': '15'}
