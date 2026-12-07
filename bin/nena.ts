@@ -51,6 +51,12 @@ const msosLiaisonDataHostingStack = new DataHostingStack(app, 'MsosLiaisonDataHo
     tags: {'working-group': '14'}
 });
 
+const gbtdsCommissioningCatalogDataHostingStack = new DataHostingStack(app, 'gbtdsCommissioningCatalogDataHostingStack', {
+    env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
+    dataName: 'gbtds-commissioning-catalog',
+    tags: {'working-group': '15'}
+});
+
 new SftpServerStack(app, 'SftpServerStack', {
     env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
     userBucketAccessMapping: [
@@ -78,6 +84,12 @@ new SftpServerStack(app, 'SftpServerStack', {
             username: 'alexanderpstephan',
             buckets: [
                 variableStarDatasetDataHostingStack.bucket,
+            ]
+        },
+        {
+            username: 'skterry',
+            buckets: [
+                gbtdsCommissioningCatalogDataHostingStack.bucket,
             ]
         },
     ],
