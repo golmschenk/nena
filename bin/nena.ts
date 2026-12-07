@@ -77,6 +77,7 @@ new SftpServerStack(app, 'SftpServerStack', {
                 variableStarDatasetDataHostingStack.bucket,
                 freeFloatingPlanetDataDataHostingStack.bucket,
                 simulatedMicrolensingEventsDatasetDataHostingStack.bucket,
+                gbtdsCommissioningCatalogDataHostingStack.bucket,
             ]
         },
         {
