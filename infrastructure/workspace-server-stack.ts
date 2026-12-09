@@ -126,6 +126,13 @@ export class WorkspaceServerStack extends NenaBaseStack {
             machineImage: ec2.MachineImage.genericLinux({
                 'us-east-1': 'ami-0133172b31f306a2a', // Amazon Linux 2023.12.20261204, kernel 6.1, ARM64
             }),
+            blockDevices: [{
+                deviceName: '/dev/xvda',
+                volume: ec2.BlockDeviceVolume.ebs(1024, {
+                    volumeType: ec2.EbsDeviceVolumeType.GP3,
+                    deleteOnTermination: true,
+                }),
+            }],
             securityGroup,
             userData,
             userDataCausesReplacement: false,
