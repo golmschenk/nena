@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as s3 from 'aws-cdk-lib/aws-s3';
@@ -82,23 +84,18 @@ export class WorkspaceServerStack extends NenaBaseStack {
             userData.addCommands(`groupadd -f ${dataGroup} || exit 1`);
         }
 
-        for (const username of users) {
-            const publicKey = userToPublicSshKeyRecord[username];
-            userData.addCommands(
-                `useradd -m -s /bin/bash ${hasBuckets ? `-G ${dataGroup} ` : ''}${username}`,
-                `mkdir -p /home/${username}/.ssh`,
-                `echo '${publicKey}' > /home/${username}/.ssh/authorized_keys`,
-                `chmod 700 /home/${username}/.ssh`,
-                `chmod 600 /home/${username}/.ssh/authorized_keys`,
-                `chown -R ${username}:${username} /home/${username}/.ssh`,
-            );
-        }
-
-        const sudoRules = users.map(username => `'${username} ALL=(ALL:ALL) NOPASSWD: ALL'`);
+        // Cloud-init caches its first-boot script. The per-boot hook reads the current CDK user list from EC2 metadata.
+        const accountsScript = readFileSync(join(__dirname, 'workspace-accounts.sh'), 'utf8').trimEnd();
+        const accountsScriptDir = '/var/lib/cloud/scripts/per-boot';
+        const accountsScriptPath = `${accountsScriptDir}/workspace-accounts`;
         userData.addCommands(
-            'workspace_sudoers=$(mktemp /etc/sudoers.d/.workspace-users.XXXXXX) || exit 1',
-            `printf '%s\\n' ${sudoRules.join(' ')} > "$workspace_sudoers" || exit 1`,
-            'chmod 0440 "$workspace_sudoers" && visudo -cf "$workspace_sudoers" && mv -f "$workspace_sudoers" /etc/sudoers.d/99-workspace-users || exit 1',
+            '# Workspace account configuration',
+            ...users.map(username => `# workspace-user ${username} ${userToPublicSshKeyRecord[username]}`),
+            `mkdir -p ${accountsScriptDir} || exit 1`,
+            `cat > ${accountsScriptPath} <<'WORKSPACE_ACCOUNTS' || exit 1`,
+            accountsScript,
+            'WORKSPACE_ACCOUNTS',
+            `chmod 0700 ${accountsScriptPath} && ${accountsScriptPath} || exit 1`,
         );
 
         if (hasBuckets) {
@@ -126,9 +123,12 @@ export class WorkspaceServerStack extends NenaBaseStack {
         const instance = new ec2.Instance(this, 'WorkspaceServerInstance', {
             vpc,
             instanceType: ec2.InstanceType.of(ec2.InstanceClass.M8G, ec2.InstanceSize.XLARGE8),
-            machineImage: ec2.MachineImage.latestAmazonLinux2023({cpuType: ec2.AmazonLinuxCpuType.ARM_64}),
+            machineImage: ec2.MachineImage.genericLinux({
+                'us-east-1': 'ami-0133172b31f306a2a', // Amazon Linux 2023.12.20261204, kernel 6.1, ARM64
+            }),
             securityGroup,
             userData,
+            userDataCausesReplacement: false,
             vpcSubnets: {subnetType: ec2.SubnetType.PUBLIC},
             associatePublicIpAddress: true,
         });
