@@ -33,7 +33,7 @@ const freeFloatingPlanetDataDataHostingStack = new DataHostingStack(app, 'FreeFl
 new WorkspaceServerStack(app, 'Ag1WorkspaceServerStack', {
     env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
     buckets: [{bucket: freeFloatingPlanetDataDataHostingStack.bucket, access: 'read-write'}],
-    users: ['golmschenk'],
+    users: ['golmschenk', 'wderocco'],
     rootSshUser: 'golmschenk',
     tags: {'working-group': 'ag1'},
 });
