@@ -78,47 +78,27 @@ export class WorkspaceServerStack extends NenaBaseStack {
             `systemctl restart sshd`,
         );
 
-        const hasBuckets = buckets.length > 0;
-        const dataGroup = 'workspace-data';
-        if (hasBuckets) {
-            userData.addCommands(`groupadd -f ${dataGroup} || exit 1`);
-        }
-
-        // Cloud-init caches its first-boot script. The per-boot hook reads the current CDK user list from EC2 metadata.
-        const accountsScript = readFileSync(join(__dirname, 'workspace-accounts.sh'), 'utf8').trimEnd();
-        const accountsScriptDir = '/var/lib/cloud/scripts/per-boot';
-        const accountsScriptPath = `${accountsScriptDir}/workspace-accounts`;
+        // The per-boot scripts read the current CDK configuration from EC2 metadata.
+        const perBootDirectory = '/var/lib/cloud/scripts/per-boot';
+        const bucketsScriptPath = `${perBootDirectory}/workspace-00-buckets`;
+        const accountsScriptPath = `${perBootDirectory}/workspace-accounts`;
         userData.addCommands(
+            '# Workspace bucket configuration',
+            ...buckets.map(({bucket, access}) => `# workspace-bucket ${access} ${bucket.bucketName}`),
             '# Workspace account configuration',
             ...users.map(username => `# workspace-user ${username} ${userToPublicSshKeyRecord[username]}`),
-            `mkdir -p ${accountsScriptDir} || exit 1`,
+            `mkdir -p ${perBootDirectory} || exit 1`,
+            `cat > ${bucketsScriptPath} <<'WORKSPACE_BUCKETS' || exit 1`,
+            readFileSync(join(__dirname, 'workspace-buckets.sh'), 'utf8').trimEnd(),
+            'WORKSPACE_BUCKETS',
             `cat > ${accountsScriptPath} <<'WORKSPACE_ACCOUNTS' || exit 1`,
-            accountsScript,
+            readFileSync(join(__dirname, 'workspace-accounts.sh'), 'utf8').trimEnd(),
             'WORKSPACE_ACCOUNTS',
-            `chmod 0700 ${accountsScriptPath} && ${accountsScriptPath} || exit 1`,
+            `chmod 0700 ${bucketsScriptPath} ${accountsScriptPath} || exit 1`,
+            `${bucketsScriptPath} || workspace_mount_status=$?`,
+            `${accountsScriptPath} || exit 1`,
+            'exit "${workspace_mount_status:-0}"',
         );
-
-        if (hasBuckets) {
-            userData.addCommands(
-                'dnf install -y mount-s3 || exit 1',
-                `workspace_data_gid=$(getent group ${dataGroup} | cut -d: -f3)`,
-            );
-
-            for (const {bucket, access} of buckets) {
-                const mountPath = `/data/${bucket.bucketName}`;
-                const accessOptions = access === 'read-only'
-                    ? 'ro,file-mode=0440,dir-mode=0550'
-                    : 'rw,file-mode=0660,dir-mode=0770,allow-overwrite,allow-delete';
-                const mountOptions = `_netdev,nosuid,nodev,nofail,allow-other,gid=$workspace_data_gid,${accessOptions}`;
-                userData.addCommands(
-                    `mkdir -p '${mountPath}' || exit 1`,
-                    `fstab_entry="s3://${bucket.bucketName}/ ${mountPath} mount-s3 ${mountOptions} 0 0"`,
-                    `grep -Fqx -- "$fstab_entry" /etc/fstab || printf '%s\\n' "$fstab_entry" >> /etc/fstab || exit 1`,
-                );
-            }
-
-            userData.addCommands('systemctl daemon-reload', 'mount -a -t mount-s3');
-        }
 
         const instance = new ec2.Instance(this, 'WorkspaceServerInstance', {
             vpc,
