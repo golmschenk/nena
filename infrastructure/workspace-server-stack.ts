@@ -6,7 +6,7 @@ import {NenaBaseStack, NenaBaseStackProps} from './nena-base-stack';
 import {userToPublicSshKeyRecord} from './ssh-users';
 
 interface WorkspaceServerStackProps extends NenaBaseStackProps {
-    bucket: s3.IBucket;
+    buckets: readonly {bucket: s3.IBucket; access: 'read-only' | 'read-write'}[];
     users: readonly string[];
     rootSshUser?: string;
 }
@@ -25,6 +25,12 @@ export class WorkspaceServerStack extends NenaBaseStack {
         const {rootSshUser} = props;
         if (rootSshUser !== undefined && !users.includes(rootSshUser)) {
             throw new Error('The workspace root SSH user must be in the workspace users list.');
+        }
+
+        const {buckets} = props;
+        const bucketNames = new Set(buckets.map(({bucket}) => bucket.bucketName));
+        if (bucketNames.size !== buckets.length) {
+            throw new Error('Each workspace bucket can only be mounted once.');
         }
 
         const vpc = new ec2.Vpc(this, 'WorkspaceServerVpc', {
@@ -68,19 +74,53 @@ export class WorkspaceServerStack extends NenaBaseStack {
             `sed -i '/^#\\?KbdInteractiveAuthentication/d' /etc/ssh/sshd_config`,
             `echo 'KbdInteractiveAuthentication no' >> /etc/ssh/sshd_config`,
             `systemctl restart sshd`,
-            `dnf install -y mount-s3`,
         );
+
+        const hasBuckets = buckets.length > 0;
+        const dataGroup = 'workspace-data';
+        if (hasBuckets) {
+            userData.addCommands(`groupadd -f ${dataGroup} || exit 1`);
+        }
 
         for (const username of users) {
             const publicKey = userToPublicSshKeyRecord[username];
             userData.addCommands(
-                `useradd -m -s /bin/bash ${username}`,
+                `useradd -m -s /bin/bash ${hasBuckets ? `-G ${dataGroup} ` : ''}${username}`,
                 `mkdir -p /home/${username}/.ssh`,
                 `echo '${publicKey}' > /home/${username}/.ssh/authorized_keys`,
                 `chmod 700 /home/${username}/.ssh`,
                 `chmod 600 /home/${username}/.ssh/authorized_keys`,
                 `chown -R ${username}:${username} /home/${username}/.ssh`,
             );
+        }
+
+        const sudoRules = users.map(username => `'${username} ALL=(ALL:ALL) NOPASSWD: ALL'`);
+        userData.addCommands(
+            'workspace_sudoers=$(mktemp /etc/sudoers.d/.workspace-users.XXXXXX) || exit 1',
+            `printf '%s\\n' ${sudoRules.join(' ')} > "$workspace_sudoers" || exit 1`,
+            'chmod 0440 "$workspace_sudoers" && visudo -cf "$workspace_sudoers" && mv -f "$workspace_sudoers" /etc/sudoers.d/99-workspace-users || exit 1',
+        );
+
+        if (hasBuckets) {
+            userData.addCommands(
+                'dnf install -y mount-s3 || exit 1',
+                `workspace_data_gid=$(getent group ${dataGroup} | cut -d: -f3)`,
+            );
+
+            for (const {bucket, access} of buckets) {
+                const mountPath = `/data/${bucket.bucketName}`;
+                const accessOptions = access === 'read-only'
+                    ? 'ro,file-mode=0440,dir-mode=0550'
+                    : 'rw,file-mode=0660,dir-mode=0770,allow-overwrite,allow-delete';
+                const mountOptions = `_netdev,nosuid,nodev,nofail,allow-other,gid=$workspace_data_gid,${accessOptions}`;
+                userData.addCommands(
+                    `mkdir -p '${mountPath}' || exit 1`,
+                    `fstab_entry="s3://${bucket.bucketName}/ ${mountPath} mount-s3 ${mountOptions} 0 0"`,
+                    `grep -Fqx -- "$fstab_entry" /etc/fstab || printf '%s\\n' "$fstab_entry" >> /etc/fstab || exit 1`,
+                );
+            }
+
+            userData.addCommands('systemctl daemon-reload', 'mount -a -t mount-s3');
         }
 
         const instance = new ec2.Instance(this, 'WorkspaceServerInstance', {
@@ -93,6 +133,11 @@ export class WorkspaceServerStack extends NenaBaseStack {
             associatePublicIpAddress: true,
         });
 
-        props.bucket.grantReadWrite(instance.role);
+        // Apply the dependency to the EC2 resource because the grant already depends on its role.
+        const cfnInstance = instance.node.defaultChild as ec2.CfnInstance;
+        for (const {bucket, access} of buckets) {
+            const grant = access === 'read-only' ? bucket.grantRead(instance.role) : bucket.grantReadWrite(instance.role);
+            grant.applyBefore(cfnInstance);
+        }
     }
 }
