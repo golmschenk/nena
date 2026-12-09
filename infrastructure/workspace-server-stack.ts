@@ -139,5 +139,16 @@ export class WorkspaceServerStack extends NenaBaseStack {
             const grant = access === 'read-only' ? bucket.grantRead(instance.role) : bucket.grantReadWrite(instance.role);
             grant.applyBefore(cfnInstance);
         }
+
+        const elasticIp = new ec2.CfnEIP(this, 'WorkspaceServerElasticIp', {domain: 'vpc'});
+        elasticIp.node.addDependency(vpc.selectSubnets({subnetType: ec2.SubnetType.PUBLIC}).internetConnectivityEstablished);
+        elasticIp.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+        new ec2.CfnEIPAssociation(this, 'WorkspaceServerElasticIpAssociation', {
+            allocationId: elasticIp.attrAllocationId,
+            instanceId: instance.instanceId,
+        });
+
+        new cdk.CfnOutput(this, 'WorkspaceServerPublicIp', {value: elasticIp.attrPublicIp});
     }
 }
