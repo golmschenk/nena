@@ -33,7 +33,7 @@ const freeFloatingPlanetDataDataHostingStack = new DataHostingStack(app, 'FreeFl
 new WorkspaceServerStack(app, 'Ag1WorkspaceServerStack', {
     env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
     buckets: [{bucket: freeFloatingPlanetDataDataHostingStack.bucket, access: 'read-write'}],
-    users: ['golmschenk', 'wderocco'],
+    users: ['golmschenk'],
     rootSshUser: 'golmschenk',
     tags: {'working-group': 'ag1'},
 });
@@ -56,6 +56,7 @@ const msosLiaisonDataHostingStack = new DataHostingStack(app, 'MsosLiaisonDataHo
 const gbtdsCommissioningCatalogDataHostingStack = new DataHostingStack(app, 'GbtdsCommissioningCatalogDataHostingStack', {
     env: {account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION},
     dataName: 'gbtds-commissioning-catalog',
+    readerAccountIds: ['776845170306', '376129880223', '924136568137', '257667174570'],
     tags: {'working-group': '15'}
 });
 
