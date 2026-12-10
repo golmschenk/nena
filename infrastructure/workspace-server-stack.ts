@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import {Construct} from 'constructs';
 import {NenaBaseStack, NenaBaseStackProps} from './nena-base-stack';
 import {userToPublicSshKeyRecord} from './ssh-users';
@@ -21,6 +22,9 @@ export class WorkspaceServerStack extends NenaBaseStack {
         for (const username of users) {
             if (!Object.hasOwn(userToPublicSshKeyRecord, username)) {
                 throw new Error(`No public SSH key is configured for workspace user "${username}".`);
+            }
+            if (!/^[a-z_][a-z0-9_-]*$/.test(username) || /[\r\n]/.test(userToPublicSshKeyRecord[username])) {
+                throw new Error(`Invalid workspace account configuration for "${username}".`);
             }
         }
 
@@ -78,26 +82,18 @@ export class WorkspaceServerStack extends NenaBaseStack {
             `systemctl restart sshd`,
         );
 
-        // The per-boot scripts read the current CDK configuration from EC2 metadata.
+        // The bucket script reads the current CDK configuration from EC2 metadata.
         const perBootDirectory = '/var/lib/cloud/scripts/per-boot';
         const bucketsScriptPath = `${perBootDirectory}/workspace-00-buckets`;
-        const accountsScriptPath = `${perBootDirectory}/workspace-accounts`;
         userData.addCommands(
             '# Workspace bucket configuration',
             ...buckets.map(({bucket, access}) => `# workspace-bucket ${access} ${bucket.bucketName}`),
-            '# Workspace account configuration',
-            ...users.map(username => `# workspace-user ${username} ${userToPublicSshKeyRecord[username]}`),
             `mkdir -p ${perBootDirectory} || exit 1`,
             `cat > ${bucketsScriptPath} <<'WORKSPACE_BUCKETS' || exit 1`,
             readFileSync(join(__dirname, 'workspace-buckets.sh'), 'utf8').trimEnd(),
             'WORKSPACE_BUCKETS',
-            `cat > ${accountsScriptPath} <<'WORKSPACE_ACCOUNTS' || exit 1`,
-            readFileSync(join(__dirname, 'workspace-accounts.sh'), 'utf8').trimEnd(),
-            'WORKSPACE_ACCOUNTS',
-            `chmod 0700 ${bucketsScriptPath} ${accountsScriptPath} || exit 1`,
-            `${bucketsScriptPath} || workspace_mount_status=$?`,
-            `${accountsScriptPath} || exit 1`,
-            'exit "${workspace_mount_status:-0}"',
+            `chmod 0700 ${bucketsScriptPath} || exit 1`,
+            bucketsScriptPath,
         );
 
         const instance = new ec2.Instance(this, 'WorkspaceServerInstance', {
@@ -116,6 +112,7 @@ export class WorkspaceServerStack extends NenaBaseStack {
             securityGroup,
             userData,
             userDataCausesReplacement: false,
+            ssmSessionPermissions: true,
             vpcSubnets: {subnetType: ec2.SubnetType.PUBLIC},
             associatePublicIpAddress: true,
         });
@@ -126,6 +123,29 @@ export class WorkspaceServerStack extends NenaBaseStack {
             const grant = access === 'read-only' ? bucket.grantRead(instance.role) : bucket.grantReadWrite(instance.role);
             grant.applyBefore(cfnInstance);
         }
+
+        new ssm.CfnAssociation(this, 'WorkspaceAccounts', {
+            name: 'AWS-RunShellScript',
+            targets: [{key: 'InstanceIds', values: [instance.instanceId]}],
+            parameters: {
+                commands: [[
+                    "/bin/bash <<'WORKSPACE_ACCOUNT_SCRIPT'",
+                    'set -euo pipefail',
+                    "cloud-init status --wait || echo 'cloud-init reported an error; continuing with workspace account provisioning.' >&2",
+                    'exec 9>/run/lock/workspace-accounts.lock',
+                    'flock -x 9',
+                    ...(buckets.length > 0 ? ['groupadd -f workspace-data'] : []),
+                    "accounts=$(cat <<'WORKSPACE_ACCOUNT_LIST'",
+                    ...users.map(username => `${username} ${userToPublicSshKeyRecord[username]}`),
+                    'WORKSPACE_ACCOUNT_LIST',
+                    ')',
+                    readFileSync(join(__dirname, 'workspace-accounts.sh'), 'utf8').trimEnd(),
+                    'WORKSPACE_ACCOUNT_SCRIPT',
+                ].join('\n')],
+                executionTimeout: ['600'],
+            },
+            waitForSuccessTimeoutSeconds: 900,
+        });
 
         const elasticIp = new ec2.CfnEIP(this, 'WorkspaceServerElasticIp', {domain: 'vpc'});
         elasticIp.node.addDependency(vpc.selectSubnets({subnetType: ec2.SubnetType.PUBLIC}).internetConnectivityEstablished);
