@@ -6,4 +6,5 @@ export const userToPublicSshKeyRecord: Record<string, string> = {
     'skterry': 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINwVvuUIOTwk9EI/K++GokrTHwj86qZGqO9b+Aqji9iW skterry@Seans-MacBook-Pro.local',
     'jhulberg': 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJGXKNwsEfw1H6d6Wlm8ITIiuXNumKoREeZ+6w3rpyQK jmbrashe@gs66-mantaray',
     'poseidon': 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICKr1qxgzDYtXDe9ORj5qAn3cab2FPms2WoeMplLSRWn katievandorou@macbookpro.home',  // Katie Vandorou
+    'lamchris': 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPmz1/pvQ5iae1IP0fvU0W6h4VQUi7yB+lhZhf5yOETE lamchris@ipac.caltech.edu',
 }
